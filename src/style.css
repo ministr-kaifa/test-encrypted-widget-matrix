@@ -1,0 +1,27 @@
+* { box-sizing: border-box }
+:root { color-scheme: dark; font: 16px/1.45 system-ui, sans-serif; background: #101113; color: #f5f6f7; --accent: #73e5b7 }
+body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 18px 16px max(18px,env(safe-area-inset-bottom)) }
+main { width: min(100%, 410px); min-width: 0; overflow-wrap: anywhere }
+[hidden], #status:empty { display: none !important }
+header { display: flex; align-items: center; gap: .75rem; margin-bottom: 1.5rem }
+svg, #status[data-state=ok] { color: var(--accent) }
+h1 { font-size: clamp(20px, 5vw, 25px); letter-spacing: -.035em; line-height: 1.15; margin: 0 }
+p { margin: 0 }
+form { display: grid; gap: 1rem }
+label, .message span { color: #c6cacf; font-size: 14px; font-weight: 500 }
+input, button, .message { width: 100%; padding: 14px 16px; border: 0; border-radius: 14px; font: inherit }
+input, .message { background: #222427; color: #fff }
+input { display: block; margin-top: 6px; font-size: 16px }
+input:focus-visible, button:focus-visible { outline: 2px solid #fff; outline-offset: 3px }
+button { min-height: 48px; color: #0c211b; background: var(--accent); font-weight: 650; cursor: pointer; touch-action: manipulation }
+button:disabled, input:disabled { opacity: .58; cursor: wait }
+button:not(:disabled):active { transform: scale(.99) }
+.note, #event, #identity { font-size: 14px; color: #adb3bb }
+#identity { margin: -8px 0 20px; white-space: pre-line }
+.message { margin-bottom: 16px }
+.message p { margin-top: 6px }
+#status { font-size: 15px; margin-top: 16px }
+#status[data-state=error] { color: #ff9a94 }
+#event { margin-top: 6px; font: 12px/1.6 ui-monospace, monospace; user-select: all }
+#forget { background: transparent; color: #c6cacf; font-size: 14px; margin-top: 6px; font-weight: 500 }
+@media (max-height: 470px) { body { place-items: start center } header { margin-bottom: 14px } }
