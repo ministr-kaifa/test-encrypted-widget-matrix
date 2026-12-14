@@ -78,6 +78,26 @@ export function checkRequest(url, method, payload, state) {
         requireSafe(payload.room?.rooms?.length === 1 && payload.room.rooms[0] === state.roomId);
         return;
     }
+    // SAS control messages are Matrix to-device events, never room messages.
+    // Only self-verification may update device and identity signatures.
+    if (method === 'POST' && group === 'keys' && id === 'signatures' && action === 'upload' && path.length === 6) {
+        requireSafe(Object.keys(payload).length === 1 && Object.hasOwn(payload, state.userId));
+        const values = Object.values(payload[state.userId]);
+        requireSafe(values.length && values.every(value => value?.user_id === state.userId &&
+            value?.signatures?.[state.userId] && value.keys && !('body' in value)));
+        return;
+    }
+    if (method === 'PUT' && group === 'sendToDevice' && path.length === 6 && action &&
+        /^m\.key\.verification\.(request|ready|start|accept|key|mac|done|cancel)$/.test(id)) {
+        const messages = payload?.messages || {};
+        requireSafe(Object.keys(messages).length === 1 && Object.hasOwn(messages, state.userId));
+        const events = Object.values(messages[state.userId]);
+        requireSafe(events.length && events.every(event => event && typeof event === 'object' &&
+            !('body' in event) && !('secret' in event) && !('msgtype' in event) &&
+            typeof event.transaction_id === 'string' && event.transaction_id &&
+            (!event.from_device || event.from_device === state.deviceId)));
+        return;
+    }
     if (method === 'PUT' && group === 'sendToDevice' && id === 'm.room.encrypted' && path.length === 6) {
         const envelopes = Object.values(payload.messages).flatMap(map => Object.values(map));
         requireSafe(envelopes.length && envelopes.every(e =>
@@ -97,6 +117,13 @@ export function transport(state, onInvalid, signal) {
     return async (input, init = {}) => {
         const url = new URL(input);
         const method = (init.method || 'GET').toUpperCase();
+        // The SDK asks trusted devices for account-wide cross-signing and recovery keys
+        // after SAS. A room widget doesn't need those secrets. Reject locally, not as a
+        // retryable network error; the signed device can still send encrypted events.
+        if (url.origin === server && method === 'PUT' &&
+            url.pathname.startsWith('/_matrix/client/v3/sendToDevice/m.secret.request/')) {
+            return Response.json({ errcode: 'M_FORBIDDEN', error: 'Account secrets are not used by this widget.' }, { status: 403 });
+        }
         checkRequest(url, method, init.body ? JSON.parse(init.body) : null, state);
         const response = await fetch(url, {
             ...init, credentials: 'omit', cache: 'no-store', redirect: 'error', referrerPolicy: 'no-referrer',

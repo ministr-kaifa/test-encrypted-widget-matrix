@@ -7,6 +7,7 @@ const room = $('room');
 const username = $('username');
 const password = $('password');
 const send = $('send');
+const verify = $('verify');
 const retry = $('retry');
 const logout = $('logout');
 const status = $('status');
@@ -28,7 +29,7 @@ function refresh() {
     identity.textContent = credentials ? [credentials.userId, context.roomId].join('\n') : context?.roomId || '';
     logout.hidden = !credentials;
     retry.hidden = !(credentials && !session && !job);
-    for (const el of [send, room, username, password, logout, $('submit')]) el.disabled = !!job;
+    for (const el of [send, verify, room, username, password, logout, $('submit')]) el.disabled = !!job;
 }
 
 function storedSession(scope) {
@@ -43,6 +44,7 @@ function storedSession(scope) {
 }
 
 function clearLocal() {
+    session?.close();
     try {
         if (credentials && storedSession(context)?.accessToken === credentials.accessToken) {
             localStorage.removeItem(key);
@@ -58,6 +60,7 @@ function clearLocal() {
 function invalid() {
     job?.abort(new UserError('Сессия истекла. Войдите снова.'));
     clearLocal();
+    notify('Сессия истекла. Войдите снова.', 'error');
 }
 
 async function run(action) {
@@ -96,8 +99,11 @@ async function connect(value, scope, signal) {
     context = scope;
     $('room-block').hidden = true;
     credentials = value;
-    session = checked;
     password.value = '';
+    notify('Подготовка шифрования…');
+    const { openCrypto } = await import('./encrypt.js');
+    signal.throwIfAborted();
+    session = await openCrypto(checked, value.accessToken, invalid, signal, notify);
     notify('');
 }
 
@@ -124,7 +130,7 @@ form.addEventListener('submit', e => {
             await connect(value, scope, signal);
         } catch (error) {
             // Do not leave a newly created device behind on failed room checks.
-            if (!saved) await revokeSession(value);
+            if (!saved && credentials !== value) await revokeSession(value);
             throw error;
         }
     }));
@@ -153,13 +159,15 @@ logout.addEventListener('click', () => {
     });
 });
 
+verify.addEventListener('click', () => {
+    if (session && !job) session.verify();
+});
+
 send.addEventListener('click', () => {
     if (!session || job) return;
     run(async signal => {
         notify('Подготовка шифрования…');
-        const { encryptAndSend } = await import('./encrypt.js');
-        signal.throwIfAborted();
-        const id = await encryptAndSend(session, credentials.accessToken, invalid, signal, notify);
+        const id = await session.send(signal);
         signal.throwIfAborted();
         notify('Сервер принял зашифрованное сообщение.', 'ok');
         event.textContent = id;
@@ -167,7 +175,9 @@ send.addEventListener('click', () => {
     });
 });
 
+window.addEventListener('pageshow', event => { if (event.persisted) location.reload(); });
 window.addEventListener('pagehide', () => {
+    session?.close();
     password.value = '';
     job?.abort();
 });
