@@ -23,5 +23,6 @@ button:not(:disabled):active { transform: scale(.99) }
 #status { font-size: 15px; margin-top: 16px }
 #status[data-state=error] { color: #ff9a94 }
 #event { margin-top: 6px; font: 12px/1.6 ui-monospace, monospace; user-select: all }
-#forget { background: transparent; color: #c6cacf; font-size: 14px; margin-top: 6px; font-weight: 500 }
+#retry { margin-top: 12px }
+#logout { background: transparent; color: #c6cacf; font-size: 14px; margin-top: 6px; font-weight: 500 }
 @media (max-height: 470px) { body { place-items: start center } header { margin-bottom: 14px } }

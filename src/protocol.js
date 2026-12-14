@@ -3,7 +3,7 @@ export const megolm = 'm.megolm.v1.aes-sha2';
 export const message = 'Проверка сквозного шифрования Matrix 🔐';
 export const tokenPrefix = 'matrix-encryption-test:v1:token:';
 export const roomPattern = /^![^/?#\s\\\x00-\x1f]{1,254}$/u;
-const userPattern = /^@[^:/?#\s\\]+:[^/?#\s\\]+$/u;
+export const userPattern = /^@[^:/?#\s\\]+:[^/?#\s\\]+$/u;
 
 export class UserError extends Error {}
 
@@ -34,7 +34,7 @@ export function verifyKeys(published, local, deviceId) {
     if (!local?.ed25519 || !local?.curve25519 ||
         published.keys?.['ed25519:' + deviceId] !== local.ed25519 ||
         published.keys?.['curve25519:' + deviceId] !== local.curve25519) {
-        throw new UserError('Ключи этой сессии принадлежат другому клиенту. Нужен токен нового устройства без ключей Element.');
+        throw new UserError('Ключи устройства не совпадают. Выйдите и войдите заново.');
     }
 }
 
@@ -115,7 +115,7 @@ export async function inspectSession(token, context, onInvalid, signal) {
             headers: { Authorization: 'Bearer ' + token, ...(data && { 'Content-Type': 'application/json' }) },
             body: data ? JSON.stringify(data) : undefined,
         });
-        if (response.status === 401) throw new UserError('Токен недействителен. Введите новый.');
+        if (response.status === 401) throw new UserError('Сессия истекла. Войдите снова.');
         if (response.status === 403) throw new UserError('Нет доступа к комнате.');
         if (response.status === 404 && path.endsWith('m.room.encryption')) throw new UserError('В комнате не включено сквозное шифрование.');
         if (response.status === 429) throw new UserError('Слишком много запросов. Повторите позже.');
@@ -124,9 +124,10 @@ export async function inspectSession(token, context, onInvalid, signal) {
     };
     const { user_id: userId, device_id: deviceId } = await api('account/whoami');
     if (!userPattern.test(userId) || !deviceId || typeof deviceId !== 'string') {
-        throw new UserError('У токена нет устройства Matrix. Нужна отдельная сессия.');
+        throw new UserError('Сервер не подтвердил устройство Matrix.');
     }
-    if (context.userId && context.userId !== userId) throw new UserError('Этот токен принадлежит другому пользователю.');
+    if (context.userId && context.userId !== userId) throw new UserError('Вход выполнен под другим аккаунтом Matrix.');
+    if (context.deviceId && context.deviceId !== deviceId) throw new UserError('Не совпадает устройство Matrix.');
     const { roomId } = context;
     const path = 'rooms/' + encodeURIComponent(roomId) + '/state/';
     const member = await api(path + 'm.room.member/' + encodeURIComponent(userId));

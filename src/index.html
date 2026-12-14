@@ -23,11 +23,14 @@
       <label id="room-block">Комната
         <input id="room" placeholder="!room:server" autocapitalize="off" spellcheck="false" required>
       </label>
-      <label>Токен Matrix
-        <input id="token" type="password" placeholder="Access token" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      <label>Пользователь Matrix
+        <input id="username" placeholder="Логин или @имя:сервер" autocomplete="off" autocapitalize="off" spellcheck="false" required>
       </label>
-      <p class="note">Нужен токен отдельной тестовой сессии, не активного Element. Он сохранится в этом браузере.</p>
-      <button id="submit" type="submit">Подключиться</button>
+      <label>Пароль
+        <input id="password" type="password" placeholder="Пароль Matrix" autocomplete="off" autocapitalize="off" spellcheck="false" required>
+      </label>
+      <p class="note">Отдельная сессия на zverevo.bazagon.link. Пароль не сохраняется.</p>
+      <button id="submit" type="submit">Войти в Matrix</button>
     </form>
     <section id="connected" hidden>
       <div class="message">
@@ -38,7 +41,8 @@
     </section>
     <p id="status" role="status" aria-live="polite"></p>
     <p id="event" hidden></p>
-    <button id="forget" type="button" hidden>Забыть токен</button>
+    <button id="retry" type="button" hidden>Повторить подключение</button>
+    <button id="logout" type="button" hidden>Выйти из виджета</button>
   </main>
 </body>
 </html>

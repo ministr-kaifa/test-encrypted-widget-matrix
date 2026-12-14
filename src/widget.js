@@ -1,17 +1,20 @@
 import { parseContext, roomPattern, tokenKey, deviceStore, inspectSession, verifyKeys, UserError, message } from './protocol.js';
+import { login, isWidgetSession, revokeSession } from './auth.js';
 
 const $ = id => document.getElementById(id);
 const form = $('connect');
 const room = $('room');
-const password = $('token');
+const username = $('username');
+const password = $('password');
 const send = $('send');
-const forget = $('forget');
+const retry = $('retry');
+const logout = $('logout');
 const status = $('status');
 const identity = $('identity');
 const connected = $('connected');
 const event = $('event');
 $('preview').textContent = message;
-let context, session, access, key, job;
+let context, session, credentials, key, job;
 
 function notify(text, state = '') {
     status.dataset.state = state;
@@ -19,19 +22,33 @@ function notify(text, state = '') {
 }
 
 function refresh() {
-    form.hidden = Boolean(session);
+    form.hidden = Boolean(credentials);
     connected.hidden = !session;
-    identity.hidden = !(session || context?.roomId);
-    identity.textContent = session ? [session.userId, session.roomId].join('\n') : context?.roomId || '';
-    forget.hidden = !(access || session);
-    for (const el of [send, room, password, $('submit')]) el.disabled = !!job;
+    identity.hidden = !(credentials || context?.roomId);
+    identity.textContent = credentials ? [credentials.userId, context.roomId].join('\n') : context?.roomId || '';
+    logout.hidden = !credentials;
+    retry.hidden = !(credentials && !session && !job);
+    for (const el of [send, room, username, password, logout, $('submit')]) el.disabled = !!job;
 }
 
-function removeToken() {
+function storedSession(scope) {
+    const raw = localStorage.getItem(tokenKey(scope));
+    if (!raw) return null;
+    let value;
+    try { value = JSON.parse(raw); } catch { /* Older versions stored a manually supplied token. */ }
+    if (isWidgetSession(value) && (!scope.userId || scope.userId === value.userId)) return value;
+    // Never use or remotely sign out an unrelated or legacy Element session.
+    localStorage.removeItem(tokenKey(scope));
+    return null;
+}
+
+function clearLocal() {
     try {
-        if (key && localStorage.getItem(key) === access) localStorage.removeItem(key);
+        if (credentials && storedSession(context)?.accessToken === credentials.accessToken) {
+            localStorage.removeItem(key);
+        }
     } catch { notify('Хранилище недоступно. Удалите данные сайта в браузере.', 'error'); }
-    access = session = null;
+    credentials = session = null;
     password.value = '';
     event.hidden = true;
     event.textContent = '';
@@ -39,8 +56,8 @@ function removeToken() {
 }
 
 function invalid() {
-    job?.abort(new UserError('Токен недействителен. Введите новый.'));
-    removeToken();
+    job?.abort(new UserError('Сессия истекла. Войдите снова.'));
+    clearLocal();
 }
 
 async function run(action) {
@@ -63,13 +80,22 @@ async function run(action) {
     }
 }
 
-async function connect(token, scope, signal) {
+async function connect(value, scope, signal) {
     notify('Проверка сессии…');
-    const checked = await inspectSession(token, scope, invalid, signal);
+    const expected = { roomId: scope.roomId, userId: scope.userId || value.userId, deviceId: value.deviceId };
+    const checked = await inspectSession(value.accessToken, expected, invalid, signal);
     signal.throwIfAborted();
     verifyKeys(checked.published, JSON.parse(localStorage.getItem(deviceStore(checked)) || 'null'), checked.deviceId);
-    localStorage.setItem(key, token);
-    access = token;
+    if (!context.roomId) {
+        const params = new URLSearchParams({ roomId: scope.roomId });
+        if (scope.userId) params.set('userId', scope.userId);
+        history.replaceState(null, '', '#/?' + params);
+    }
+    key = tokenKey(scope);
+    localStorage.setItem(key, JSON.stringify(value));
+    context = scope;
+    $('room-block').hidden = true;
+    credentials = value;
     session = checked;
     password.value = '';
     notify('');
@@ -77,20 +103,54 @@ async function connect(token, scope, signal) {
 
 form.addEventListener('submit', e => {
     e.preventDefault();
-    if (!context || session || job) return;
+    if (!context || credentials || job) return;
     const scope = { ...context, roomId: context.roomId || room.value.trim() };
     if (!roomPattern.test(scope.roomId)) return notify('Укажите ID комнаты, начинающийся с !', 'error');
-    const token = password.value.trim();
-    if (!token || /\s/.test(token)) return notify('Проверьте токен.', 'error');
-    key = tokenKey(scope);
+    if (!navigator.locks || !globalThis.indexedDB || !crypto.subtle) {
+        return notify('Для шифрования нужны IndexedDB и Web Locks. Обновите Android System WebView.', 'error');
+    }
+    const name = username.value.trim();
+    const secret = password.value;
     password.value = '';
-    run(signal => connect(token, scope, signal));
+    run(signal => navigator.locks.request(tokenKey(scope), { ifAvailable: true }, async lock => {
+        if (!lock) throw new UserError('Вход уже выполняется в другом окне.');
+        const saved = storedSession(scope);
+        if (saved && !scope.userId && saved.userId !== name && saved.userId.slice(1).split(':')[0] !== name) {
+            throw new UserError('В этой комнате уже есть другая сессия. Откройте её и выйдите из виджета.');
+        }
+        notify('Вход в Matrix…');
+        const value = saved || await login(name, secret, scope.userId, signal);
+        try {
+            await connect(value, scope, signal);
+        } catch (error) {
+            // Do not leave a newly created device behind on failed room checks.
+            if (!saved) await revokeSession(value);
+            throw error;
+        }
+    }));
 });
 
-forget.addEventListener('click', () => {
-    job?.abort();
-    notify('');
-    removeToken();
+retry.addEventListener('click', () => {
+    if (credentials && !session && !job) run(signal => connect(credentials, context, signal));
+});
+
+logout.addEventListener('click', () => {
+    if (!credentials || job) return;
+    run(async () => {
+        const owned = credentials;
+        clearLocal();
+        notify('Завершение сессии…');
+        if (await revokeSession(owned)) {
+            const prefix = deviceStore(owned);
+            localStorage.removeItem(prefix);
+            for (const suffix of ['::matrix-sdk-crypto', '::matrix-sdk-crypto-meta']) {
+                indexedDB.deleteDatabase(prefix + suffix);
+            }
+            notify('Сессия виджета завершена.', 'ok');
+        } else {
+            notify('Вы вышли на этом устройстве. Сервер не подтвердил выход. Проверьте сессии в Element.', 'error');
+        }
+    });
 });
 
 send.addEventListener('click', () => {
@@ -99,7 +159,7 @@ send.addEventListener('click', () => {
         notify('Подготовка шифрования…');
         const { encryptAndSend } = await import('./encrypt.js');
         signal.throwIfAborted();
-        const id = await encryptAndSend(session, access, invalid, signal, notify);
+        const id = await encryptAndSend(session, credentials.accessToken, invalid, signal, notify);
         signal.throwIfAborted();
         notify('Сервер принял зашифрованное сообщение.', 'ok');
         event.textContent = id;
@@ -107,16 +167,20 @@ send.addEventListener('click', () => {
     });
 });
 
-window.addEventListener('pagehide', () => job?.abort());
-// Element may reuse an iframe when the room in the fragment changes.
+window.addEventListener('pagehide', () => {
+    password.value = '';
+    job?.abort();
+});
 window.addEventListener('hashchange', () => {
     job?.abort();
     location.reload();
 });
 window.addEventListener('storage', e => {
-    if (access && (e.key === null || (e.key === key && e.newValue !== access))) {
+    if (credentials && (e.key === null || (e.key === key && e.newValue !== JSON.stringify(credentials)))) {
         job?.abort();
-        removeToken();
+        // Another tab owns the new value. Never delete or revoke that session.
+        credentials = null;
+        clearLocal();
         notify('Сессия изменена в другом окне.');
     }
 });
@@ -124,11 +188,13 @@ window.addEventListener('storage', e => {
 try {
     context = parseContext(location.href);
     room.value = context.roomId;
+    username.value = context.userId;
+    username.readOnly = !!context.userId;
     $('room-block').hidden = !!context.roomId;
     if (context.roomId) {
         key = tokenKey(context);
-        access = localStorage.getItem(key);
-        if (access) run(signal => connect(access, context, signal));
+        credentials = storedSession(context);
+        if (credentials) run(signal => connect(credentials, context, signal));
     }
     refresh();
 } catch (error) {
